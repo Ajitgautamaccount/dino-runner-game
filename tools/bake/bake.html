@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><body><script src="common.js"></script><script src="scenery.js"></script><script src="sprites.js"></script><script src="plants.js"></script><script>
+<!doctype html><meta charset="utf-8"><body><script src="common.js"></script><script src="scenery.js"></script><script src="sprites.js"></script><script src="plants.js"></script><script src="runners.js"></script><script>
 (async()=>{const f=new URLSearchParams(location.search).get('f')||'';
 try{const e=gl.getExtension('WEBGL_debug_renderer_info');log(e?gl.getParameter(e.UNMASKED_RENDERER_WEBGL):'?');
 for(const j of JOBS)if(!f||new RegExp(f).test(j.name)){const t=performance.now();await j.run();log(j.name+' '+((performance.now()-t)|0)+'ms');}}

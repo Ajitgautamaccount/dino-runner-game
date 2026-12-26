@@ -1,4 +1,4 @@
-const CACHE = 'dino-runner-v6';
+const CACHE = 'dino-runner-v7';
 const ASSETS = [
   '/dino-runner-game/',
   '/dino-runner-game/index.html',
@@ -10,6 +10,21 @@ const ASSETS = [
   '/dino-runner-game/icon-maskable-192.svg',
   '/dino-runner-game/icon-maskable-512.svg',
   '/dino-runner-game/realistic.js',
+  '/dino-runner-game/sound.js',
+  '/dino-runner-game/assets/puppy.webp',
+  '/dino-runner-game/assets/piglet.webp',
+  '/dino-runner-game/assets/runner.webp',
+  '/dino-runner-game/assets/hero.webp',
+  '/dino-runner-game/assets/two.webp',
+  '/dino-runner-game/assets/twentyone.webp',
+  '/dino-runner-game/assets/wheels-0.webp',
+  '/dino-runner-game/assets/wheels-1.webp',
+  '/dino-runner-game/assets/wheels-2.webp',
+  '/dino-runner-game/assets/wheels-3.webp',
+  '/dino-runner-game/assets/wheels-4.webp',
+  '/dino-runner-game/assets/wheels-5.webp',
+  '/dino-runner-game/assets/wheels-6.webp',
+  '/dino-runner-game/assets/wheels-7.webp',
   '/dino-runner-game/assets/birds.webp',
   '/dino-runner-game/assets/cars.webp',
   '/dino-runner-game/assets/far-autumn.webp',

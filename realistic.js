@@ -31,22 +31,67 @@
   }
   function nightOf(art) {
     if (art.night) return true;
-    if (!art.day) return false;
-    pending.add(art);
+    if (art.day && !art.baking) pending.add(art);
     return false;
   }
+  // Darkening runs in a worker so the game never pauses for it.
+  let worker = null, nextBake = 0;
+  const fresh = [];    // night copies not yet drawn
+  const jobs = {};
+  function darken(src, tint, c, x) {
+    const w = c.width, h = c.height;
+    x.drawImage(src, 0, 0);
+    x.globalCompositeOperation = 'multiply';
+    x.fillStyle = tint;
+    x.fillRect(0, 0, w, h);
+    x.globalCompositeOperation = 'destination-in';
+    x.drawImage(src, 0, 0);
+  }
+  try {
+    if (window.OffscreenCanvas && OffscreenCanvas.prototype.convertToBlob) {
+      const code = darken + `;onmessage = async e => {
+        const { url, tint } = e.data;
+        try {
+          const r = await fetch(url);
+          if (!r.ok) throw 0;
+          const b = await createImageBitmap(await r.blob());
+          const c = new OffscreenCanvas(b.width, b.height);
+          darken(b, tint, c, c.getContext('2d', { willReadFrequently: true }));
+          postMessage({ url, blob: await c.convertToBlob({ type: 'image/webp', quality: .92 }) });
+        } catch (_) { postMessage({ url }); }
+      };`;
+      worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      worker.onmessage = e => { const j = jobs[e.data.url]; delete jobs[e.data.url]; if (j) j(e.data.blob); };
+      worker.onerror = () => { worker = null; for (const u in jobs) { jobs[u](); delete jobs[u]; } };
+    }
+  } catch (_) { worker = null; }
+
+  function bakeHere(art, finish) {
+    const c = mk(art.day.naturalWidth, art.day.naturalHeight);
+    darken(art.day, art.tint, c, c.getContext('2d'));
+    c.toBlob(blob => finish(blob, c), 'image/webp', .92);
+  }
+  // The result is kept as a real image: browsers hold those on the graphics card, while a
+  // canvas or bitmap of this size is sent again for every frame (night ran at 20 fps).
   function bakeOneNight() {
+    if (performance.now() < nextBake) return;
     for (const art of pending) {
       pending.delete(art);
-      if (art.night || !art.day) continue;
-      const w = art.day.naturalWidth, h = art.day.naturalHeight, c = mk(w, h), x = c.getContext('2d');
-      x.drawImage(art.day, 0, 0);
-      x.globalCompositeOperation = 'multiply';
-      x.fillStyle = art.tint;
-      x.fillRect(0, 0, w, h);
-      x.globalCompositeOperation = 'destination-in';
-      x.drawImage(art.day, 0, 0);
-      art.night = c;
+      if (art.night || art.baking || !art.day) continue;
+      art.baking = true; nextBake = Infinity;     // one at a time, with a pause between
+      const done = pic => { art.night = pic; fresh.push(art); nextBake = performance.now() + 60; };
+      const finish = (blob, c) => {
+        if (!blob) return done(c);
+        const img = new Image(), url = URL.createObjectURL(blob);
+        const ok = () => { done(img); URL.revokeObjectURL(url); };
+        img.onload = () => { img.decode ? img.decode().then(ok, ok) : ok(); };
+        img.onerror = () => c ? done(c) : bakeHere(art, finish);
+        img.src = url;
+      };
+      if (worker) {
+        jobs[art.day.src] = blob => blob ? finish(blob) : bakeHere(art, finish);
+        worker.postMessage({ url: art.day.src, tint: art.tint });
+      } else bakeHere(art, finish);
       return;
     }
   }
@@ -55,6 +100,14 @@
     trex: load('trex', '#8796c4'), snake: load('snake', '#8796c4'),
     birds: load('birds', '#6f7eae'), cars: load('cars', '#59679a')
   };
+  // the other runners, by the character id the page uses: sheet, cell width, left edge on screen.
+  // Each is loaded when it is chosen, the rest quietly once the game is up.
+  const RUNNERS = { bluey: ['puppy', 320, -77], peppa: ['piglet', 320, -77], mario: ['runner', 280, -71],
+    spidey: ['hero', 280, -70], nb2: ['two', 280, -69], nb21: ['twentyone', 280, -71] };
+  const runnerArt = id => sprites2[id] || (sprites2[id] = load(RUNNERS[id][0], '#8796c4'));
+  const sprites2 = {};
+  // one file per vehicle: as one big sheet it crowded the other pictures out of the browser's memory
+  const wheels = [0, 1, 2, 3, 4, 5, 6, 7].map(v => load('wheels-' + v, '#59679a'));
   const nightSky = load('sky-night');
   const TINTS = { far: '#26345e', hills: '#2a3860', trees: '#2c3a60', road: '#3c4a74' };
   const sets = {};
@@ -155,6 +208,7 @@
   }
   // draws one piece of art by day, night, or in between
   function art(a, sx, sy, sw, sh, dx, dy, dw, dh, alpha) {
+    a.zoom = dw / sw;
     const n = a.night ? nightT : 0;
     if (n < 1) { ctx.globalAlpha = alpha; ctx.drawImage(a.day, sx, sy, sw, sh, dx, dy, dw, dh); }
     if (n > 0) { ctx.globalAlpha = alpha * n; ctx.drawImage(a.night, sx, sy, sw, sh, dx, dy, dw, dh); }
@@ -222,6 +276,8 @@
   // [left, top, right] of the visible vehicle inside its 312 x 166 cell
   const CAR_BOX = { car: [56, 66, 257], suv: [53, 46, 260], bus: [15, 13, 291], truck: [19, 23, 287],
     police: [56, 59, 257], ferrari: [45, 84, 266], firetruck: [17, 38, 291], firebrigade: [17, 11, 291] };
+  const WHEEL_ROW = { car: 0, suv: 1, police: 2, ferrari: 3, bus: 4, truck: 5, firetruck: 6, firebrigade: 7 };
+  let turn = 0;
   function carPlace(o) {
     const b = CAR_BOX[o.vtype] || CAR_BOX.car, q = 120 / 312;
     const x = o.x + o.w / 2 - (b[0] + b[2]) / 2 * q;
@@ -236,6 +292,11 @@
     ctx.globalAlpha = .9;
     ctx.drawImage(FX.shadow, p.l - 8, CAR_GROUND - 7, p.r - p.l + 18, 13);
     art(sprites.cars, col * 312, row * 166, 312, 166, p.x, p.y, 120, 64, 1);
+    const spin = wheels[WHEEL_ROW[o.vtype] || 0];
+    if (spin.day) {   // 24 steps for a full turn, two lines of 12; just the strip with the wheels
+      const w = Math.floor(turn) % 24, y = 64 / 166;
+      art(spin, w % 12 * 312, w > 11 ? 66 : 0, 312, 66, p.x, p.y + 100 * y, 120, 66 * y, 1);
+    }
   }
   function drawCarLights(o) {
     const p = carPlace(o), low = o.vtype === 'bus' || o.vtype === 'truck' || o.vtype[0] === 'f' && o.vtype !== 'ferrari';
@@ -257,13 +318,26 @@
 
   // ---------- characters ----------
   const ducked = () => dino.h < CHAR_SIZES[currentChar].h * .9;
-  function rexR() {
+  // 12 running, 4 standing, 1 jumping, 8 ducking
+  function pose() {
     const d = dino, duck = ducked();
     let f;
     if (gameState === 'idle') { const i = Math.floor(now / 260) % 6; f = 12 + (i > 3 ? 6 - i : i); }
     else if (!d.onGround) f = 16;
     else if (duck) f = 17 + Math.floor(phase * 8) % 8;
     else f = Math.floor(phase * 12) % 12;
+    return f;
+  }
+  function runnerR(a) {
+    const d = dino, f = pose(), [, w, left] = RUNNERS[currentChar];
+    ctx.save();
+    ctx.translate(d.x + d.w / 2, d.y + d.h + LANE);
+    if (!d.onGround) { ctx.translate(0, -45); ctx.rotate(clamp(d.vy * .008, -.12, .12)); ctx.translate(0, 45); }
+    art(a, f % 5 * w, Math.floor(f / 5) * 250, w, 250, left, d.onGround ? -118.5 : -114, w / 2, 125, ctx.globalAlpha);
+    ctx.restore();
+  }
+  function rexR() {
+    const d = dino, f = pose();
     ctx.save();
     ctx.translate(d.x + 15, d.y + d.h + LANE);
     if (!d.onGround) { ctx.translate(20, -45); ctx.rotate(clamp(d.vy * .009, -.13, .13)); ctx.translate(-20, 45); }
@@ -290,7 +364,10 @@
     ctx.save();
     if (rex) rexR();
     else if (currentChar === 'snake') snakeR();
-    else { ctx.translate(0, LANE); drawDino(); }
+    else {
+      const a = runnerArt(currentChar);
+      if (a.day) runnerR(a); else { ctx.translate(0, LANE); drawDino(); }
+    }
     ctx.restore();
     ctx.globalAlpha = 1;
   }
@@ -425,6 +502,8 @@
     step = groundOffset - lastOff; lastOff = groundOffset;
     if (step < 0 || step > 60) { step = 0; shown = []; seen = new WeakMap(); }
     world += step;
+    // kept below half a spoke per frame, otherwise the wheels would seem to roll backwards
+    turn += Math.min(step * .13, 1);
     phase += step / (currentChar === 'snake' ? 90 : 100 + 8 * speed);
 
     const bi = blendInfo();
@@ -433,10 +512,13 @@
     biomeSet(next);
     for (const i in sets) if (+i !== biomeFrom && +i !== next && !shown.some(o => o.b === +i)) delete sets[i];
 
-    const soon = nightMode || nightT > 0 || score % 1000 > 700;
+    const soon = nightMode || nightT > 0 || score % 1000 > 500;
     let nightReady = !!nightSky.day;
     if (soon) {
-      const need = [sprites.cars, sprites.birds, sprites.trex, sprites.snake];
+      const need = [sprites.cars, sprites.birds];
+      if (sprites[currentChar]) need.push(sprites[currentChar]);
+      need.push(...wheels.filter(a => a.day));
+      if (RUNNERS[currentChar] && runnerArt(currentChar).day) need.push(runnerArt(currentChar));
       for (const l of LAYERS) if (l !== 'sky') { need.push(sets[bi.a][l]); if (sets[next][l].day) need.push(sets[next][l]); }
       for (const o of shown) need.push(biomeSet(o.b).trees);
       for (const a of need) if (!nightOf(a)) nightReady = false;
@@ -448,6 +530,10 @@
     ctx.setTransform(k, 0, 0, k, 0, 0);
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    // a speck of each new night copy, hidden behind the sky, gets it onto the graphics card
+    // ahead of time instead of all of them in the first frame of the night
+    const f = fresh.shift();
+    if (f) ctx.drawImage(f.night, 0, 0, 8, 8, 0, 0, 8 * (f.zoom || 1), 8 * (f.zoom || 1));
     drawSkyR(bi);
     layer('far', bi, world * .08, 2048, ROAD_TOP - 60 - 320 + 60, 320);
     layer('hills', bi, world * .2, 2048, ROAD_TOP - 240 + 2, 240);
@@ -467,6 +553,7 @@
   }
 
   let live = false;
+  if (RUNNERS[currentChar]) runnerArt(currentChar);
   function waitingFrame() {
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#4f8fd0'); g.addColorStop(.8, '#d5e8f2'); g.addColorStop(1, '#8c9a86');
@@ -483,6 +570,8 @@
         return;
       }
       live = true;
+      // only downloaded here; unpacking all of them would cost some 45 MB of memory
+      setTimeout(() => { for (const id in RUNNERS) if (!sprites2[id]) new Image().src = 'assets/' + RUNNERS[id][0] + '.webp'; }, 1500);
       prevNow = lastT = performance.now(); lastOff = groundOffset;
       resize();
     }
